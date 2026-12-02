@@ -1,0 +1,80 @@
+@namespace FinPlan
+@using Microsoft.AspNetCore.Components
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
+@using MudBlazor
+@using System.Text.Json
+
+@if (data is not null)
+{
+    <MudDataGrid T="GridRow" Items="data.Rows" SortMode="SortMode.None"
+                 RowsPerPage="50" Dense="true" Hover="true"
+                 RowClassFunc="@((row, _) => row.Style)">
+        <Columns>
+            @for (var i = 0; i < data.Columns.Length; i++)
+            {
+                var index = i;
+                <TemplateColumn T="GridRow" Title="@data.Columns[index]" @key="index">
+                    <CellTemplate>
+                        @if (index < context.Item.Cells.Length)
+                        {
+                            var cell = context.Item.Cells[index];
+                            <span class="@cell.Style">
+                                @if (cell.Action is not null)
+                                {
+                                    <button type="button" aria-label="@cell.Label" @onclick="() => OnAction.InvokeAsync(cell.Action)">@cell.Text</button>
+                                }
+                                else if (cell.Href?.StartsWith("/datasets/", StringComparison.Ordinal) == true)
+                                {
+                                    <a href="@cell.Href" target="@(cell.Download ? null : "_blank")"
+                                       rel="noopener" download="@(cell.Download ? "" : null)">@cell.Text</a><span>@cell.Suffix</span>
+                                }
+                                else
+                                {
+                                    @cell.Text
+                                }
+                                @if (!string.IsNullOrEmpty(cell.Detail))
+                                {
+                                    <span class="muted fin-grid-detail">@cell.Detail</span>
+                                }
+                            </span>
+                        }
+                    </CellTemplate>
+                </TemplateColumn>
+            }
+        </Columns>
+        <NoRecordsContent>@data.EmptyText</NoRecordsContent>
+        <PagerContent>
+            @if (data.Rows.Length > 50)
+            {
+                <MudDataGridPager T="GridRow" PageSizeOptions="new[] { 25, 50, 100 }"
+                                  RowsPerPageString="Строк на странице" InfoFormat="{first_item}–{last_item} из {all_items}" />
+            }
+        </PagerContent>
+    </MudDataGrid>
+}
+
+@code {
+    [Parameter] public IJSStreamReference? Source { get; set; }
+    [Parameter] public EventCallback<string> OnAction { get; set; }
+
+    private GridData? data;
+    private long revision;
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Source is not { } source) return;
+        var current = ++revision;
+        await using (source)
+        await using (var stream = await source.OpenReadStreamAsync(DocumentContentReader.MaxInputBytes))
+        {
+            var next = await JsonSerializer.DeserializeAsync<GridData>(stream, JsonOptions);
+            if (current == revision) data = next;
+        }
+    }
+
+    private sealed record GridData(string[] Columns, GridRow[] Rows, string EmptyText);
+    private sealed record GridRow(string Style, GridCell[] Cells);
+    private sealed record GridCell(string Text, string? Detail, string Style, string? Href, bool Download, string? Suffix, string? Action, string? Label);
+}

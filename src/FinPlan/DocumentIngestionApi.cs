@@ -46,30 +46,7 @@ public static class DocumentIngestionApi
                     var path = Path.Combine(directory, "input-000." + DocumentContentReader.Format(source));
                     File.Copy(Path.Combine(snapshot.Directory, source), path); names.Add(Path.GetFileName(source)); inputs.Add(path);
                 }
-                var work = directory;
-                var view = jobs.Enqueue(id, "reading", async (progress, cancellation) =>
-                {
-                    var fingerprint = FinancialImport.Fingerprint(snapshot); var files = new List<PreviewFile>();
-                    for (var i = 0; i < inputs.Count; i++)
-                    {
-                        cancellation.ThrowIfCancellationRequested();
-                        progress(new(i, inputs.Count, 0, $"Читаем документ {i + 1} из {inputs.Count}"));
-                        var report = await FinancialTemplateReader.ReadAsync(inputs[i], work, tools, options, text => progress(new(i, inputs.Count, 0, text)), cancellation);
-                        var identity = FinancialImport.Identity(report);
-                        var matches = identity == "" ? [] : snapshot.Data.Documents.Where(d =>
-                        {
-                            var hash = FinancialImport.Hash(Path.Combine(snapshot.Directory, d.Path));
-                            var extraction = d.Sha256 == hash && d.Extraction?.ReaderVersion == FinancialTemplateReader.Version ? d.Extraction : null;
-                            extraction ??= FinancialTemplateReader.Read(Path.Combine(snapshot.Directory, d.Path));
-                            return FinancialImport.Identity(extraction) == identity;
-                        }).Select(d => d.Path).ToArray();
-                        var target = matches.FirstOrDefault(p => Path.GetExtension(p) == "." + report.Format && !p.Contains("_copy", StringComparison.Ordinal))
-                            ?? $"documents/import_{id}_{i:000}.{report.Format}";
-                        if (files.Any(f => f.TargetPath == target)) target = $"documents/import_{id}_{i:000}.{report.Format}";
-                        files.Add(new(names[i], target, matches, FinancialImport.Hash(inputs[i]), report));
-                    }
-                    return new(Preview: new(snapshot.Id, fingerprint, files), Bytes: inputs.Sum(p => new FileInfo(p).Length));
-                }, inputs.Count);
+                var view = EnqueueRead(snapshot, jobs, tools, id, directory, names, inputs, options);
                 return Results.Json(view, JsonFiles.Options, statusCode: 202);
             }
             catch (GenerationBusyException e) { return Results.Json(new { error = e.Message }, statusCode: 409); }
@@ -104,4 +81,50 @@ public static class DocumentIngestionApi
             { return Results.BadRequest(new { error = "Не удалось применить результат. Прочитайте документы заново." }); }
         });
     }
+
+    internal static FileJobView StartKnownRead(DemoSnapshot snapshot, FileJobs jobs, RecognitionTools tools, string source)
+    {
+        if (!snapshot.Data.Documents.Any(d => d.Path == source))
+            throw new InvalidDataException("Документ отсутствует в текущем наборе.");
+        var id = Guid.NewGuid().ToString("N");
+        var directory = jobs.DirectoryFor(id);
+        Directory.CreateDirectory(directory);
+        var copy = Path.Combine(directory, "input-000." + DocumentContentReader.Format(source));
+        try
+        {
+            File.Copy(Path.Combine(snapshot.Directory, source), copy);
+            return EnqueueRead(snapshot, jobs, tools, id, directory, [Path.GetFileName(source)], [copy], new("auto", "eng+rus"));
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException)
+        {
+            Directory.Delete(directory, true);
+            throw;
+        }
+    }
+
+    private static FileJobView EnqueueRead(DemoSnapshot snapshot, FileJobs jobs, RecognitionTools tools, string id,
+        string work, IReadOnlyList<string> names, IReadOnlyList<string> inputs, RecognitionOptions options) =>
+        jobs.Enqueue(id, "reading", async (progress, cancellation) =>
+        {
+            var fingerprint = FinancialImport.Fingerprint(snapshot); var files = new List<PreviewFile>();
+            for (var i = 0; i < inputs.Count; i++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                progress(new(i, inputs.Count, 0, $"Читаем документ {i + 1} из {inputs.Count}"));
+                var report = await FinancialTemplateReader.ReadAsync(inputs[i], work, tools, options, text => progress(new(i, inputs.Count, 0, text)), cancellation);
+                var identity = FinancialImport.Identity(report);
+                var matches = identity == "" ? [] : snapshot.Data.Documents.Where(d =>
+                {
+                    var hash = FinancialImport.Hash(Path.Combine(snapshot.Directory, d.Path));
+                    var extraction = d.Sha256 == hash && d.Extraction?.ReaderVersion == FinancialTemplateReader.Version ? d.Extraction : null;
+                    extraction ??= FinancialTemplateReader.Read(Path.Combine(snapshot.Directory, d.Path));
+                    return FinancialImport.Identity(extraction) == identity;
+                }).Select(d => d.Path).ToArray();
+                var target = matches.FirstOrDefault(p => Path.GetExtension(p) == "." + report.Format && !p.Contains("_copy", StringComparison.Ordinal))
+                    ?? $"documents/import_{id}_{i:000}.{report.Format}";
+                if (files.Any(f => f.TargetPath == target)) target = $"documents/import_{id}_{i:000}.{report.Format}";
+                files.Add(new(names[i], target, matches, FinancialImport.Hash(inputs[i]), report));
+            }
+            return new(Preview: new(snapshot.Id, fingerprint, files), Bytes: inputs.Sum(p => new FileInfo(p).Length));
+        }, inputs.Count);
 }

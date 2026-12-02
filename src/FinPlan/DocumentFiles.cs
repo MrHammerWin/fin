@@ -31,22 +31,43 @@ public static class DocumentFiles
     }
     public static void Xlsx(string path, List<string[]> rows)
     {
-        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        using var output = File.Open(path, FileMode.CreateNew);
+        Xlsx(output, rows);
+    }
+    internal static void Xlsx(Stream output, List<string[]> rows, int[]? numberColumns = null)
+    {
+        using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
         foreach (var item in OpenXmlTemplates.Xlsx) Entry(zip, item.Key, item.Value);
         var header = rows.FindIndex(r => r.Length > 0 && r[0] is "ID операции" or "ID плана" or "№") + 1;
         if (header == 0) header = 1;
         var columns = rows.Max(r => r.Length);
+        XElement Cell(string text, int row, int column)
+        {
+            var heading = row == 0 || row + 1 == header;
+            var cell = new XElement(Sheet + "c", new XAttribute("r", $"{Column(column + 1)}{row + 1}"), new XAttribute("s", heading ? 1 : 0));
+            if (!heading && numberColumns?.Contains(column) == true)
+                cell.Add(new XAttribute("t", "n"), new XElement(Sheet + "v", text));
+            else
+                cell.Add(new XAttribute("t", "inlineStr"), new XElement(Sheet + "is", new XElement(Sheet + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text)));
+            return cell;
+        }
         var worksheet = new XElement(Sheet + "worksheet",
             new XElement(Sheet + "sheetViews", new XElement(Sheet + "sheetView", new XAttribute("workbookViewId", 0), new XElement(Sheet + "pane", new XAttribute("ySplit", header), new XAttribute("topLeftCell", $"A{header + 1}"), new XAttribute("activePane", "bottomLeft"), new XAttribute("state", "frozen")))),
             new XElement(Sheet + "cols", Enumerable.Range(1, columns).Select(j => new XElement(Sheet + "col", new XAttribute("min", j), new XAttribute("max", j), new XAttribute("width", Math.Clamp(rows.Where(r => r.Length >= j).Max(r => r[j - 1].Length), 18, 45)), new XAttribute("customWidth", 1)))),
-            new XElement(Sheet + "sheetData", rows.Select((row, i) => new XElement(Sheet + "row", new XAttribute("r", i + 1), new XAttribute("ht", 32), new XAttribute("customHeight", 1), row.Select((text, j) => new XElement(Sheet + "c", new XAttribute("r", $"{Column(j + 1)}{i + 1}"), new XAttribute("s", i == 0 || i + 1 == header ? 1 : 0), new XAttribute("t", "inlineStr"), new XElement(Sheet + "is", new XElement(Sheet + "t", new XAttribute(XNamespace.Xml + "space", "preserve"), text))))))),
+            new XElement(Sheet + "sheetData", rows.Select((row, i) => new XElement(Sheet + "row", new XAttribute("r", i + 1), new XAttribute("ht", 32), new XAttribute("customHeight", 1), row.Select((text, j) => Cell(text, i, j))))),
             new XElement(Sheet + "autoFilter", new XAttribute("ref", $"A{header}:{Column(columns)}{rows.Count}")));
         Entry(zip, "xl/worksheets/sheet1.xml", worksheet.ToString(SaveOptions.DisableFormatting));
     }
     public static void Csv(string path, IEnumerable<string[]> rows)
     {
+        using var output = File.Create(path);
+        Csv(output, rows);
+    }
+    internal static void Csv(Stream output, IEnumerable<string[]> rows)
+    {
         static string Escape(string value) => value.IndexOfAny([';', '"', '\r', '\n']) >= 0 ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
-        File.WriteAllText(path, string.Join("\r\n", rows.Select(row => string.Join(';', row.Select(Escape)))) + "\r\n", new UTF8Encoding(true));
+        using var writer = new StreamWriter(output, new UTF8Encoding(true), leaveOpen: true);
+        writer.Write(string.Join("\r\n", rows.Select(row => string.Join(';', row.Select(Escape)))) + "\r\n");
     }
     public static List<string[]> ReadRows(string path)
     {

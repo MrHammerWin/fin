@@ -30,15 +30,7 @@ public static partial class DocumentApi
                 var period = GenerationPeriod.Parse(
                     json.RootElement.TryGetProperty("startDate", out var start) ? start.GetString() : null,
                     json.RootElement.TryGetProperty("endDate", out var end) ? end.GetString() : null);
-                if (target < 20_000_000) return Results.BadRequest(new { error = "Минимальный целевой объём 20 МБ." });
-                var free = new DriveInfo(Path.GetPathRoot(store.Current.Directory)!).AvailableFreeSpace;
-                if (target > free - 5_000_000_000) return Results.BadRequest(new { error = "Для временного создания нового набора нужно свободное место на его объём и ещё 5 ГБ." });
-                var id = Guid.NewGuid().ToString("N");
-                var view = jobs.Enqueue(id, "generation", async (progress, cancellation) =>
-                {
-                    var snapshot = await store.RegenerateAsync(targetBytes: target, progress: progress, cancellation: cancellation, period: period);
-                    return new(Url: $"/datasets/{snapshot.Id}/calendar_view.html#/generation", Warnings: store.CleanupWarning is { } warning ? [warning] : [], Bytes: snapshot.Data.Volume!.TotalBytes);
-                }, target);
+                var view = StartGeneration(store, jobs, target, period);
                 return Results.Json(view, JsonFiles.Options, statusCode: 202);
             }
             catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
@@ -58,18 +50,11 @@ public static partial class DocumentApi
                 if (bytes < 1_000_000 || bytes > 9_007_199_254_740_991 || operation is not ("add" or "remove"))
                     return Results.BadRequest(new { error = "Выберите добавление или удаление и объём от 1 МБ." });
                 if (datasetId != store.Current.Id) return Results.Json(new { error = "Набор уже изменился. Откройте текущий набор." }, statusCode: 409);
-                var manifest = ReadVolume(store.Current);
-                if (operation == "remove" && (manifest is null || bytes > BulkVolume.RemovableBytes(manifest)))
-                    return Results.BadRequest(new { error = "Нельзя удалить такой объём: контрольные документы и справочник контрагентов сохраняются." });
-                var id = Guid.NewGuid().ToString("N");
-                var view = jobs.Enqueue(id, "generation", async (progress, cancellation) =>
-                {
-                    var snapshot = await store.ResizeAsync(datasetId!, operation!, bytes, progress, cancellation);
-                    return new(Url: $"/datasets/{snapshot.Id}/calendar_view.html#/generation", Warnings: store.CleanupWarning is { } warning ? [warning] : [], Bytes: snapshot.Data.Volume!.TotalBytes);
-                }, bytes);
+                var view = StartResize(store, jobs, datasetId!, operation!, bytes);
                 return Results.Json(view, JsonFiles.Options, statusCode: 202);
             }
             catch (GenerationBusyException e) { return Results.Json(new { error = e.Message }, statusCode: 409); }
+            catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
             catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
             { return Results.BadRequest(new { error = "Укажите действие, текущий набор и объём целым числом байт." }); }
         });
@@ -99,6 +84,48 @@ public static partial class DocumentApi
             catch (Exception e) when (e is IOException or JsonException) { return Results.NotFound(); }
         });
     }
+
+    internal static void ValidateGeneration(DemoStore store, long bytes)
+    {
+        if (bytes < 20_000_000) throw new ArgumentException("Минимальный целевой объём 20 МБ.");
+        var free = new DriveInfo(Path.GetPathRoot(store.Current.Directory)!).AvailableFreeSpace;
+        if (bytes > free - 5_000_000_000)
+            throw new ArgumentException("Для нового набора нужно свободное место на его объём и ещё 5 ГБ.");
+    }
+
+    internal static void ValidateResize(DemoSnapshot snapshot, string operation, long bytes)
+    {
+        if (bytes < 1_000_000 || bytes > 9_007_199_254_740_991 || operation is not ("add" or "remove"))
+            throw new ArgumentException("Выберите добавление или удаление и объём от 1 МБ.");
+        if (operation == "remove" && (ReadVolume(snapshot) is not { } manifest || bytes > BulkVolume.RemovableBytes(manifest)))
+            throw new ArgumentException("Нельзя удалить такой объём: контрольные документы и справочник контрагентов сохраняются.");
+        if (operation == "add" && bytes > new DriveInfo(Path.GetPathRoot(snapshot.Directory)!).AvailableFreeSpace - 5_000_000_000)
+            throw new ArgumentException("Для добавления нужен свободный объём и ещё 5 ГБ.");
+    }
+
+    internal static FileJobView StartGeneration(DemoStore store, FileJobs jobs, long bytes, GenerationPeriod? period, string? expectedDataset = null)
+    {
+        ValidateGeneration(store, bytes);
+        return jobs.Enqueue(Guid.NewGuid().ToString("N"), "generation", async (progress, cancellation) =>
+        {
+            if (expectedDataset is not null && store.Current.Id != expectedDataset)
+                throw new InvalidOperationException("Набор изменился. Подготовьте новое действие.");
+            var snapshot = await store.RegenerateAsync(targetBytes: bytes, progress: progress, cancellation: cancellation, period: period);
+            return VolumeResult(store, snapshot);
+        }, bytes);
+    }
+
+    internal static FileJobView StartResize(DemoStore store, FileJobs jobs, string datasetId, string operation, long bytes)
+    {
+        ValidateResize(store.Current, operation, bytes);
+        return jobs.Enqueue(Guid.NewGuid().ToString("N"), "generation", async (progress, cancellation) =>
+            VolumeResult(store, await store.ResizeAsync(datasetId, operation, bytes, progress, cancellation)), bytes);
+    }
+
+    private static FileJobResult VolumeResult(DemoStore store, DemoSnapshot snapshot) =>
+        new(Url: $"/datasets/{snapshot.Id}/calendar_view.html#/generation",
+            Warnings: store.CleanupWarning is { } warning ? [warning] : [], Bytes: snapshot.Data.Volume!.TotalBytes);
+
     public static VolumeManifest? ReadVolume(DemoSnapshot snapshot)
     {
         var path = Path.Combine(snapshot.Directory, "volume-manifest.json");

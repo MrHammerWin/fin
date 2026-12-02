@@ -53,12 +53,13 @@ public static class CorpusApi
     }
     public static CorpusIndex Index(DemoSnapshot snapshot) => JsonSerializer.Deserialize<CorpusIndex>(File.ReadAllText(Path.Combine(snapshot.Directory, CorpusAccounting.CacheFile)), JsonFiles.Options) ?? throw new InvalidDataException("Нет индекса корпуса.");
 
-    private static void ApplyEdits(Dataset data, List<Operation> edits)
+    internal static void ApplyEdits(Dataset data, List<Operation> edits)
     {
         if (edits.Count > 100) throw new InvalidDataException("Слишком много демонстрационных оплат.");
         var ids = data.Operations.Select(t => t.Id).ToHashSet();
         foreach (var t in edits)
         {
+            if (t is null) throw new InvalidDataException("Неверная демонстрационная оплата.");
             var o = data.Obligations.SingleOrDefault(o => o.Id == t.Obligation);
             if (o is null || !t.Id.StartsWith("DEMO-PAY-", StringComparison.Ordinal) || !ids.Add(t.Id) || t.Amount <= 0 || decimal.Round(t.Amount, 2) != t.Amount || t.Date < data.OpeningDate || t.Date >= data.End || t.Currency != o.Currency || t.Account != o.Account || t.Direction != o.Direction || t.CounterpartyId != o.CounterpartyId || t.CashCategory != (o.Direction == "in" ? "customer_receipts" : "supplier_payments")) throw new InvalidDataException("Неверная демонстрационная оплата.");
             data.Operations.Add(t with { Source = "", Row = null });
@@ -80,7 +81,8 @@ public static class CorpusApi
         var result = new CorpusPage([], [], [], null, null); long position = 0; var scannedParts = 0; var full = false;
         bool Currency(string c) => currency == "TOTAL" || c == currency;
         bool Match(string text) => text.Contains(query, StringComparison.OrdinalIgnoreCase);
-        bool Obligation(Obligation o) => Currency(o.Currency) && (status == "all" || o.Status == status) && (day == "all" || o.Status != "paid" && o.Expected.ToString("yyyy-MM-dd") == day) && Match(string.Join(' ', o.Id, o.Counterparty, o.Invoice, o.Contract, o.Purpose));
+        bool Obligation(Obligation o) => Currency(o.Currency) && (status == "all" || o.Status == status) && (day == "all" || o.Status != "paid" && o.Expected.ToString("yyyy-MM-dd") == day)
+            && (query.Length == 0 || Match(string.Join(' ', o.Id, o.CounterpartyId, o.Counterparty, o.InvoiceId, o.Invoice, o.ContractId, o.Contract, o.ActId, o.Act, o.Purpose)));
         bool Cash(Operation t) => Currency(t.Currency) && data.OpeningDate <= t.Date && t.Date < cutoff && t.CashCategory != "internal_transfer" && Match(t.Id + " " + t.Counterparty + " " + t.Purpose);
         bool Pnl(Accrual a) => Currency(a.Currency) && data.OpeningDate <= a.RecognizedDate && a.RecognizedDate < cutoff && Match(a.Id + " " + a.Counterparty + " " + a.Obligation);
         int Count() => result.Obligations.Count + result.Operations.Count + result.Accruals.Count;

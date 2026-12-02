@@ -44,15 +44,26 @@
   function showPreview(id, preview) {
     previewApplicable = preview.files.every(file=>file.document.can_apply !== false);
     previewJob = id; byId('read-confirmed').checked = false; byId('read-apply').disabled = true;
-    byId('read-result').innerHTML = preview.files.map(file => {
+    byId('read-result').innerHTML = preview.files.map((file, i) => {
       const d = file.document;
-      return `<h3>${esc(file.name)} · ${esc(types[d.type] || d.type)}</h3><p>${file.replaces.length ? 'Будут заменены прежние представления документа: '+file.replaces.map(esc).join(', ') : 'Будет добавлен новый документ.'}</p>` +
+      return `<details name="read-preview-file"${i === 0 ? ' open' : ''}><summary>${esc(file.name)} · ${esc(types[d.type] || d.type)}</summary><p>${file.replaces.length ? 'Будут заменены прежние представления документа: '+file.replaces.map(esc).join(', ') : 'Будет добавлен новый документ.'}</p>` +
         (d.warnings.length ? `<div class="notice">${d.warnings.map(esc).join('<br>')}</div>` : '') +
-        `<div class="scroll"><table><thead><tr><th>Поле</th><th>Прочитанное значение</th><th>Источник в файле</th></tr></thead><tbody>${d.fields.map(f=>`<tr><td>${esc(fields[f.name] || f.name)}</td><td>${esc(f.value)}</td><td>${esc(f.location)}</td></tr>`).join('')}</tbody></table></div>` +
-        (d.rows.length ? `<p>Записей в таблице: ${Math.max(0,d.rows.length-1)}. Ниже первые 100 строк.</p><div class="scroll"><table><tbody>${d.rows.slice(0,101).map((row,i)=>`<tr>${row.map(v=>`<${i?'td':'th'}>${esc(v)}</${i?'td':'th'}>`).join('')}</tr>`).join('')}</tbody></table></div>` : '');
+        `<div class="scroll"><table data-fin-grid><thead><tr><th>Поле</th><th>Прочитанное значение</th><th>Источник в файле</th></tr></thead><tbody>${d.fields.map(f=>`<tr><td>${esc(fields[f.name] || f.name)}</td><td>${esc(f.value)}</td><td>${esc(f.location)}</td></tr>`).join('')}</tbody></table></div>` +
+        (d.rows.length ? `<p>Записей в таблице: ${Math.max(0,d.rows.length-1)}. Ниже первые 100 строк.</p><div class="scroll"><table data-fin-grid><tbody>${d.rows.slice(0,101).map((row,i)=>`<tr>${row.map(v=>`<${i?'td':'th'}>${esc(v)}</${i?'td':'th'}>`).join('')}</tr>`).join('')}</tbody></table></div>` : '') + '</details>';
     }).join('');
     byId('read-apply-box').hidden = false;
   }
+  if (runtime) window.finplanReviewJob = async id => {
+    if (!/^[a-f0-9]{32}$/i.test(id)) throw Error('Задание не найдено.');
+    const response = await fetch('/api/jobs/' + id, {cache: 'no-store'});
+    const job = response.ok ? await response.json() : null;
+    const preview = job?.result?.preview;
+    if (job?.state !== 'succeeded' || preview?.dataset_id !== datasetId)
+      throw Error('Нет готового предпросмотра для текущего набора.');
+    navigate('reader');
+    showPreview(id, preview);
+    byId('read-status').textContent = 'Проверьте извлечённые данные перед применением.';
+  };
   byId('read-confirmed').onchange = () => { byId('read-apply').disabled = !byId('read-confirmed').checked || !previewJob || !previewApplicable; };
   if (BASE.ingestion) {
     byId('ingestion-summary').textContent = `Обработано ${BASE.ingestion.documents} документов: ${BASE.ingestion.formats.map(s=>s.toUpperCase()).join(', ')}. Финансовые поля прочитаны из файлов; актуальность извлечения проверяется по SHA-256.`;

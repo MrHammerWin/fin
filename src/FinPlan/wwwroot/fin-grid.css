@@ -1,0 +1,27 @@
+table[data-fin-grid]:has(+ .fin-grid .mud-data-grid) {
+    display: none;
+}
+
+.fin-grid {
+    --mud-palette-surface: var(--paper);
+    --mud-palette-text-primary: var(--ink);
+    --mud-palette-text-secondary: var(--muted);
+    --mud-palette-lines-default: var(--line);
+    --mud-palette-table-lines: var(--line);
+    --mud-typography-default-family: system-ui, sans-serif;
+}
+
+.fin-grid .mud-table-cell {
+    font: inherit;
+    white-space: pre-line;
+}
+
+.fin-grid .mud-table-head .mud-table-cell {
+    color: var(--matcha);
+    background: var(--matcha-light);
+    font-weight: 600;
+}
+
+.fin-grid .fin-grid-detail {
+    display: block;
+}

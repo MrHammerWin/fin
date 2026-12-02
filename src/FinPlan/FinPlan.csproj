@@ -8,6 +8,7 @@
     <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="MudBlazor" Version="9.14.0" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
     <Content Include="Assets/**" CopyToOutputDirectory="PreserveNewest" />

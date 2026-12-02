@@ -66,6 +66,17 @@ public sealed class FileJobs : BackgroundService
             work.Cancellation.Cancel(); return true;
         }
     }
+    internal IEnumerable<FileJobView> Recent()
+    {
+        var files = new DirectoryInfo(directory).EnumerateDirectories()
+            .Where(d => Guid.TryParseExact(d.Name, "N", out _))
+            .Select(d => new FileInfo(Path.Combine(d.FullName, "job.json")))
+            .Where(f => f.Exists)
+            .OrderByDescending(f => f.LastWriteTimeUtc)
+            .Take(12);
+        foreach (var file in files)
+            if (Get(file.Directory!.Name) is { } job) yield return job;
+    }
     private static FileJobView Clone(FileJobView view) => new()
     {
         Id = view.Id, Kind = view.Kind, State = view.State, Message = view.Message, Error = view.Error,
